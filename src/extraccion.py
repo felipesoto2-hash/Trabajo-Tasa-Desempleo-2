@@ -126,27 +126,26 @@ def extraer_serie_bcch(
         DataFrame con columnas fecha y valor.
     """
 
-    token = obtener_token_bcch()
+    user = os.getenv("BCCH_USER")
+    pwd = os.getenv("BCCH_TOKEN")
 
-    if not token:
+    if not user or not pwd:
         raise RuntimeError(
-            "Falta BCCH_TOKEN en el archivo .env"
+            "Faltan credenciales BCCH_USER o BCCH_TOKEN en el archivo .env"
         )
 
     hasta = hasta or date.today().isoformat()
 
     parametros = {
-        "token": token,
+        "user": user,
+        "pass": pwd,
         "function": "GetSeries",
         "timeseries": codigo,
         "firstdate": desde,
         "lastdate": hasta
     }
 
-    contenido = pedir_json(
-        URL_BCCH,
-        parametros
-    )
+    contenido = pedir_json(URL_BCCH, parametros)
 
     if str(contenido.get("Codigo")) != "0":
         raise ValueError(

@@ -37,11 +37,11 @@ FRED_API_KEY = os.getenv("FRED_API_KEY", "")
 SERIES_BCCH = [
     # (codigo, nombre, frecuencia, unidad, id_tema)
     # --- MERCADO LABORAL (Variable Objetivo y Componentes ENE-INE) ---
-    ("F049.DES.TAS.INE9.10.M", "Tasa de desocupación nacional", "M", "%", 3),
+    ("F049.DES.TAS.INE9.10.M", "Tasa de desocupación total", "M", "%", 3),
     ("F049.DES.TAS.INE.D02.M", "Tasa de desocupación hombres", "M", "%", 3),
     ("F049.DES.TAS.INE.D03.M", "Tasa de desocupación mujeres", "M", "%", 3),
-    ("F049.OCU.PMT.INE9.01.M", "Ocupados totales", "M", "Miles de personas", 3),
-    ("F049.FTR.PMT.INE9.01.M", "Fuerza de trabajo total", "M", "Miles de personas", 3),
+    ("F049.OCU.PMT.INE9.10.M", "Ocupados totales", "M", "Miles de personas", 3),
+    ("F049.FT.PMT.INE9.10.M", "Fuerza de trabajo total", "M", "Miles de personas", 3),
 
     # --- ACTIVIDAD ECONÓMICA (Ley de Okun) ---
     ("F032.IMC.IND.Z.Z.EP18.Z.Z.0.M", "Imacec (índice)", "M", "índice 2018=100", 1),
@@ -66,4 +66,4 @@ SERIES_FRED = [
     ("FEDFUNDS", "Tasa Fed Funds (EE.UU.)", "M", "% anual", 6),
     ("CPIAUCSL", "IPC Estados Unidos (índice)", "M", "índice", 6),
     ("UNRATE", "Tasa de desempleo EE.UU.", "M", "%", 6),
-]
+] 
