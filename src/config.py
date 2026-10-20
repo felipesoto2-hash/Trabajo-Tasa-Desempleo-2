@@ -22,6 +22,7 @@ load_dotenv(RAIZ / ".env")
 # Registro gratuito en: https://si3.bcentral.cl/Siete/es/Siete/API
 BCCH_USUARIO = os.getenv("BCCH_USUARIO", "")
 BCCH_PASSWORD = os.getenv("BCCH_PASSWORD", "")
+BCCH_TOKEN = os.getenv("BCCH_TOKEN", "")
 
 # --- FRED (Reserva Federal de St. Louis) ---
 # API key gratuita en: https://fred.stlouisfed.org/docs/api/api_key.html
@@ -36,24 +37,30 @@ FRED_API_KEY = os.getenv("FRED_API_KEY", "")
 SERIES_BCCH = [
     # (codigo, nombre, frecuencia, unidad, id_tema)
     # --- MERCADO LABORAL (Variable Objetivo y Componentes ENE-INE) ---
-    ("F049.DES.INE.7.M", "Tasa de desocupación nacional", "M", "%", 3),
-    ("F049.OCU.INE.7.M", "Ocupados totales", "M", "Miles de personas", 3),
-    ("F049.FT.INE.7.M", "Fuerza de trabajo total", "M", "Miles de personas", 3),
-    ("F049.DES.INE.1.M", "Tasa de desocupación hombres", "M", "%", 3),
-    ("F049.DES.INE.2.M", "Tasa de desocupación mujeres", "M", "%", 3),
-    
+    ("F049.DES.TAS.INE9.10.M", "Tasa de desocupación nacional", "M", "%", 3),
+    ("F049.DES.TAS.INE.D02.M", "Tasa de desocupación hombres", "M", "%", 3),
+    ("F049.DES.TAS.INE.D03.M", "Tasa de desocupación mujeres", "M", "%", 3),
+    ("F049.OCU.PMT.INE9.01.M", "Ocupados totales", "M", "Miles de personas", 3),
+    ("F049.FTR.PMT.INE9.01.M", "Fuerza de trabajo total", "M", "Miles de personas", 3),
+
     # --- ACTIVIDAD ECONÓMICA (Ley de Okun) ---
     ("F032.IMC.IND.Z.Z.EP18.Z.Z.0.M", "Imacec (índice)", "M", "índice 2018=100", 1),
-    ("F032.IMC.IND.Z.Z.EP18.NM.Z.0.M", "Imacec no minero (índice)", "M", "índice 2018=100", 1),
+    ("F032.IMC.IND.Z.Z.EP18.N03.Z.0.M", "Imacec no minero (índice)", "M", "índice 2018=100", 1),
     
     # --- PRECIOS Y COSTOS ---
     ("F074.IPC.VAR.Z.Z.C.M", "IPC, variación mensual", "M", "var. % mensual", 2),
     
-    # --- POLÍTICA MONETARIA Y SECTOR EXTERNO ---
+   # --- POLÍTICA MONETARIA Y SECTOR EXTERNO ---
+
     ("F022.TPM.TIN.D001.NO.Z.D", "Tasa de Política Monetaria (TPM)", "D", "% anual", 4),
+
     ("F073.TCO.PRE.Z.D", "Tipo de cambio observado (CLP/USD)", "D", "CLP/USD", 5),
-    ("F072.CLP.PRE.V.D", "Precio del cobre (BML)", "D", "c/lb", 5),
+
+    ("F019.PPB.PRE.40.M", "Precio del cobre refinado BML", "M", "USD/libra", 5),
+
+    ("F019.PPB.PRE.41AB.M", "Precio del petróleo Brent", "M", "USD/barril", 5),
 ]
+
 SERIES_FRED = [
     # (codigo, nombre, frecuencia, unidad, id_tema)
     ("FEDFUNDS", "Tasa Fed Funds (EE.UU.)", "M", "% anual", 6),
