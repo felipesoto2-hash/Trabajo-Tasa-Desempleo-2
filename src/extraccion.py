@@ -1,22 +1,24 @@
+
 """
 Extracción de series económicas desde APIs oficiales.
 
-Fuentes soportadas:
-  - Banco Central de Chile (Base de Datos Estadísticos, API SieteRestWS)
-  - FRED (Federal Reserve Bank of St. Louis)
+Fuentes:
+- Banco Central de Chile (BCCh)
+- FRED (Reserva Federal de St. Louis)
 
-Incluye además un MODO DEMO que genera series sintéticas con la misma
-estructura, para que puedan probar el pipeline completo (base de datos,
-SQL, análisis, Power BI) ANTES de tener sus credenciales.
+Compatible con config.py y carga_db.py.
 
 Uso desde la raíz del repositorio:
-    python src/extraccion.py                      # usa las APIs (requiere .env)
-    python src/extraccion.py --demo               # genera datos sintéticos de prueba
-    python src/extraccion.py --hasta 2026-07-31   # fija la fecha de corte
+    python src/extraccion.py
+    python src/extraccion.py --hasta 2026-08-31
+
+El modo --demo se conserva solo para pruebas.
 """
+
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import date
 
@@ -26,187 +28,475 @@ import requests
 
 try:
     import config
-except ImportError:  # permite ejecutar desde la raíz del repo
-    from src import config  # type: ignore
+except ImportError:
+    from src import config
+
+
+# ==========================================
+# 1. CONFIGURACIÓN GENERAL
+# ==========================================
 
 URL_BCCH = "https://si3.bcentral.cl/SieteRestWS/SieteRestWS.ashx"
-URL_FRED = "https://api.stlouisfed.org/fred/series/observations"
+
+URL_FRED = (
+    "https://api.stlouisfed.org/fred/series/observations"
+)
 
 
-# ------------------------------------------------------------
-# Seguridad: nunca dejar una credencial en un mensaje de error
-# ------------------------------------------------------------
+# ==========================================
+# 2. SEGURIDAD DE CREDENCIALES
+# ==========================================
+
+def obtener_token_bcch():
+    """Lee el token privado desde .env."""
+
+    return (
+        getattr(config, "BCCH_TOKEN", "")
+        or os.getenv("BCCH_TOKEN", "")
+    )
+
+
 def enmascarar(texto: str) -> str:
-    """Reemplaza por '***' cualquier credencial que aparezca en el texto.
+    """Evita mostrar credenciales en errores."""
 
-    `requests` incluye la URL completa en sus excepciones, y esa URL lleva la
-    api_key de FRED. Sin este filtro, un traceback pegado en un chat, en un
-    issue de GitHub o en una captura de pantalla publica la credencial.
-    """
-    for secreto in (config.FRED_API_KEY, config.BCCH_PASSWORD, config.BCCH_USUARIO):
+    secretos = [
+        obtener_token_bcch(),
+        config.FRED_API_KEY,
+        config.BCCH_PASSWORD,
+        config.BCCH_USUARIO,
+    ]
+
+    for secreto in secretos:
         if secreto:
             texto = texto.replace(secreto, "***")
+
     return texto
 
 
+# ==========================================
+# 3. FUNCIÓN GENERAL PARA CONSULTAR APIs
+# ==========================================
+
 def pedir_json(url: str, params: dict) -> dict:
-    """Hace la petición HTTP y devuelve el JSON, sin filtrar credenciales al fallar."""
+    """
+    Realiza una solicitud HTTP y devuelve JSON.
+    Oculta las credenciales si ocurre un error.
+    """
+
     try:
-        r = requests.get(url, params=params, timeout=60)
-        r.raise_for_status()
-        return r.json()
-    except requests.RequestException as e:
-        # `from None` corta el encadenamiento: la excepción original también
-        # lleva la URL con la clave, y aparecería en el traceback.
-        raise RuntimeError(enmascarar(str(e))) from None
-
-
-# ------------------------------------------------------------
-# Banco Central de Chile
-# ------------------------------------------------------------
-def extraer_serie_bcch(codigo: str, desde: str = "2010-01-01", hasta: str | None = None) -> pd.DataFrame:
-    """Descarga una serie desde la API del BCCh y la devuelve como DataFrame (fecha, valor)."""
-    if not (config.BCCH_USUARIO and config.BCCH_PASSWORD):
-        raise RuntimeError(
-            "Faltan credenciales del BCCh. Copien .env.example a .env y completen "
-            "BCCH_USUARIO y BCCH_PASSWORD (registro gratuito en https://si3.bcentral.cl/Siete/es/Siete/API)."
+        respuesta = requests.get(
+            url,
+            params=params,
+            timeout=60
         )
+
+        respuesta.raise_for_status()
+
+        contenido = respuesta.json()
+
+        if not isinstance(contenido, dict):
+            raise ValueError("Formato JSON inesperado")
+
+        return contenido
+
+    except requests.RequestException as error:
+        raise RuntimeError(
+            enmascarar(str(error))
+        ) from None
+
+    except ValueError:
+        raise RuntimeError(
+            "La API devolvió una respuesta JSON inválida."
+        ) from None
+
+
+# ==========================================
+# 4. EXTRACCIÓN BANCO CENTRAL DE CHILE
+# ==========================================
+
+def extraer_serie_bcch(
+    codigo: str,
+    desde: str = "2010-01-01",
+    hasta: str | None = None
+) -> pd.DataFrame:
+    """
+    Descarga una serie económica del Banco Central.
+
+    Devuelve:
+        DataFrame con columnas fecha y valor.
+    """
+
+    user = os.getenv("BCCH_USER")
+    pwd = os.getenv("BCCH_TOKEN")
+
+    if not user or not pwd:
+        raise RuntimeError(
+            "Faltan credenciales BCCH_USER o BCCH_TOKEN en el archivo .env"
+        )
+
     hasta = hasta or date.today().isoformat()
-    params = {
-        "user": config.BCCH_USUARIO,
-        "pass": config.BCCH_PASSWORD,
+
+    parametros = {
+        "user": user,
+        "pass": pwd,
+        "function": "GetSeries",
         "timeseries": codigo,
         "firstdate": desde,
-        "lastdate": hasta,
-        "function": "GetSeries",
+        "lastdate": hasta
     }
-    contenido = pedir_json(URL_BCCH, params)
-    obs = contenido.get("Series", {}).get("Obs", [])
-    if not obs:
-        raise ValueError(f"La API del BCCh no devolvió observaciones para '{codigo}'. Revisen el código de la serie.")
-    df = pd.DataFrame(obs)
-    # La API entrega fechas dd-mm-YYYY y valores como texto; 'NaN' indica dato faltante
-    df["fecha"] = pd.to_datetime(df["indexDateString"], format="%d-%m-%Y")
-    df["valor"] = pd.to_numeric(df["value"], errors="coerce")
-    return df[["fecha", "valor"]].dropna().reset_index(drop=True)
+
+    contenido = pedir_json(URL_BCCH, parametros)
+
+    if str(contenido.get("Codigo")) != "0":
+        raise ValueError(
+            f"La API rechazó la serie {codigo}. "
+            f"Código de respuesta: {contenido.get('Codigo')}"
+        )
+
+    observaciones = (
+        (contenido.get("Series") or {}).get("Obs")
+        or []
+    )
+
+    if not observaciones:
+        raise ValueError(
+            f"No se encontraron observaciones para {codigo}"
+        )
+
+    # Convertir las observaciones en una tabla
+    df = pd.DataFrame(observaciones)
+
+    # Procesar fechas
+    df["fecha"] = pd.to_datetime(
+        df["indexDateString"],
+        format="%d-%m-%Y",
+        errors="coerce"
+    )
+
+    # Procesar valores
+    df["valor"] = pd.to_numeric(
+        df["value"],
+        errors="coerce"
+    )
+
+    # Eliminar registros inválidos
+    df = df.dropna(
+        subset=["fecha", "valor"]
+    )
+
+    # Ordenar por fecha
+    df = df.sort_values("fecha")
+
+    # Eliminar fechas repetidas
+    df = df.drop_duplicates(
+        subset=["fecha"],
+        keep="last"
+    )
+
+    if df.empty:
+        raise ValueError(
+            f"No quedaron datos válidos para {codigo}"
+        )
+
+    return df[["fecha", "valor"]].reset_index(
+        drop=True
+    )
 
 
-# ------------------------------------------------------------
-# FRED
-# ------------------------------------------------------------
-def extraer_serie_fred(codigo: str, desde: str = "2010-01-01", hasta: str | None = None) -> pd.DataFrame:
-    """Descarga una serie desde la API de FRED y la devuelve como DataFrame (fecha, valor)."""
+# ==========================================
+# 5. EXTRACCIÓN FRED
+# ==========================================
+
+def extraer_serie_fred(
+    codigo: str,
+    desde: str = "2010-01-01",
+    hasta: str | None = None
+) -> pd.DataFrame:
+    """
+    Descarga series económicas de Estados Unidos
+    desde la API de FRED.
+    """
+
     if not config.FRED_API_KEY:
         raise RuntimeError(
-            "Falta FRED_API_KEY en el archivo .env "
-            "(clave gratuita en https://fred.stlouisfed.org/docs/api/api_key.html)."
+            "Falta FRED_API_KEY en el archivo .env"
         )
-    params = {
+
+    hasta = hasta or date.today().isoformat()
+
+    parametros = {
         "series_id": codigo,
         "api_key": config.FRED_API_KEY,
         "file_type": "json",
         "observation_start": desde,
-        "observation_end": hasta or date.today().isoformat(),
+        "observation_end": hasta
     }
-    obs = pedir_json(URL_FRED, params).get("observations", [])
-    if not obs:
-        raise ValueError(f"La API de FRED no devolvió observaciones para '{codigo}'.")
-    df = pd.DataFrame(obs)
-    df["fecha"] = pd.to_datetime(df["date"])
-    df["valor"] = pd.to_numeric(df["value"], errors="coerce")  # '.' indica dato faltante en FRED
-    return df[["fecha", "valor"]].dropna().reset_index(drop=True)
+
+    contenido = pedir_json(
+        URL_FRED,
+        parametros
+    )
+
+    observaciones = contenido.get(
+        "observations", []
+    )
+
+    if not observaciones:
+        raise ValueError(
+            f"FRED no devolvió datos para {codigo}"
+        )
+
+    df = pd.DataFrame(observaciones)
+
+    # Convertir fechas
+    df["fecha"] = pd.to_datetime(
+        df["date"],
+        errors="coerce"
+    )
+
+    # Convertir valores
+    df["valor"] = pd.to_numeric(
+        df["value"],
+        errors="coerce"
+    )
+
+    # Eliminar datos faltantes
+    df = df.dropna(
+        subset=["fecha", "valor"]
+    )
+
+    # Ordenar y quitar duplicados
+    df = df.sort_values("fecha")
+
+    df = df.drop_duplicates(
+        subset=["fecha"],
+        keep="last"
+    )
+
+    if df.empty:
+        raise ValueError(
+            f"No quedaron datos válidos para {codigo}"
+        )
+
+    return df[["fecha", "valor"]].reset_index(
+        drop=True
+    )
 
 
-# ------------------------------------------------------------
-# Modo demo: series sintéticas para probar el pipeline sin credenciales
-# ------------------------------------------------------------
+# ==========================================
+# 6. MODO DEMO (SOLO PRUEBAS)
+# ==========================================
+
 def generar_serie_demo(
-    codigo: str, frecuencia: str, semilla: int, hasta: str | None = None
+    codigo: str,
+    frecuencia: str,
+    semilla: int,
+    hasta: str | None = None
 ) -> pd.DataFrame:
-    """Genera una serie sintética SIN significado económico.
-
-    ADVERTENCIA: los valores no son datos reales ni una aproximación a ellos.
-    Todas las series salen de la misma fórmula (tendencia + estacionalidad +
-    ruido acumulado) y todas arrancan cerca de 100, sea la serie un índice,
-    una tasa en por ciento o un tipo de cambio en pesos. Sirven para probar
-    que el pipeline funciona, nunca para analizar ni para proyectar.
     """
+    Genera observaciones sintéticas para pruebas.
+
+    IMPORTANTE:
+    No utilizar estos datos para el análisis
+    económico ni para la entrega del Hito 2.
+    """
+
     fin = hasta or date.today().isoformat()
+
     rng = np.random.default_rng(semilla)
+
     if frecuencia == "D":
-        fechas = pd.date_range("2014-01-01", fin, freq="B")  # días hábiles
+        fechas = pd.date_range(
+            "2014-01-01",
+            fin,
+            freq="B"
+        )
     else:
-        fechas = pd.date_range("2010-01-01", fin, freq="MS")  # mensual
+        fechas = pd.date_range(
+            "2010-01-01",
+            fin,
+            freq="MS"
+        )
+
     n = len(fechas)
     t = np.arange(n)
+
     tendencia = 100 + 0.05 * t
-    estacionalidad = 3 * np.sin(2 * np.pi * t / (252 if frecuencia == "D" else 12))
-    ruido = rng.normal(0, 1.5, n).cumsum() * 0.3
-    valores = tendencia + estacionalidad + ruido
-    return pd.DataFrame({"fecha": fechas, "valor": np.round(valores, 3)})
+
+    estacionalidad = 3 * np.sin(
+        2 * np.pi * t
+        / (252 if frecuencia == "D" else 12)
+    )
+
+    ruido = (
+        rng.normal(0, 1.5, n).cumsum()
+        * 0.3
+    )
+
+    valores = (
+        tendencia
+        + estacionalidad
+        + ruido
+    )
+
+    return pd.DataFrame({
+        "fecha": fechas,
+        "valor": np.round(valores, 3)
+    })
 
 
-# ------------------------------------------------------------
-# Orquestación
-# ------------------------------------------------------------
+# ==========================================
+# 7. EXTRACCIÓN DE TODAS LAS VARIABLES
+# ==========================================
+
 def extraer_todo(
-    demo: bool = False, desde: str = "2010-01-01", hasta: str | None = None
+    demo: bool = False,
+    desde: str = "2010-01-01",
+    hasta: str | None = None
 ) -> dict[str, pd.DataFrame]:
-    """Extrae todas las series del catálogo definido en config.py.
-
-    Parámetros:
-        demo   : usar series sintéticas en vez de las APIs.
-        desde  : primera fecha a solicitar.
-        hasta  : fecha de corte. Fijarla hace la extracción REPRODUCIBLE:
-                 dos personas que corran el pipeline en días distintos
-                 obtienen la misma base. Si se omite, se usa la fecha de hoy
-                 y la base cambia cada día.
-
-    Devuelve un diccionario {codigo: DataFrame(fecha, valor)}.
-
-    Nota: si una serie falla, se informa y se continúa con las demás. El
-    proceso termina sin error aunque falten series, así que revisen la
-    salida y cuenten los [OK].
     """
-    resultados: dict[str, pd.DataFrame] = {}
-    catalogo = config.SERIES_BCCH + config.SERIES_FRED
-    fallidas: list[str] = []
+    Descarga automáticamente todas las series
+    definidas en config.py.
 
-    for i, (codigo, nombre, frecuencia, _unidad, _tema) in enumerate(catalogo):
+    Si una serie falla, continúa con las demás.
+
+    Devuelve:
+        Diccionario {codigo: DataFrame}.
+    """
+
+    resultados = {}
+    fallidas = []
+
+    catalogo = (
+        [("BCCH", serie) for serie in config.SERIES_BCCH]
+        + [("FRED", serie) for serie in config.SERIES_FRED]
+    )
+
+    print("\n====================================")
+    print("EXTRACCIÓN DE DATOS ECONÓMICOS")
+    print("====================================")
+
+    print("Total de series:", len(catalogo))
+
+    for i, (fuente, serie) in enumerate(catalogo):
+
+        codigo, nombre, frecuencia, unidad, tema = serie
+
+        print(f"\nDescargando: {nombre}")
+        print("Fuente:", fuente)
+        print("Código:", codigo)
+
         try:
+
             if demo:
-                df = generar_serie_demo(codigo, frecuencia, semilla=i, hasta=hasta)
-            elif (codigo, nombre, frecuencia, _unidad, _tema) in config.SERIES_BCCH:
-                df = extraer_serie_bcch(codigo, desde=desde, hasta=hasta)
+
+                df = generar_serie_demo(
+                    codigo,
+                    frecuencia,
+                    semilla=i,
+                    hasta=hasta
+                )
+
+            elif fuente == "BCCH":
+
+                df = extraer_serie_bcch(
+                    codigo,
+                    desde=desde,
+                    hasta=hasta
+                )
+
             else:
-                df = extraer_serie_fred(codigo, desde=desde, hasta=hasta)
+
+                df = extraer_serie_fred(
+                    codigo,
+                    desde=desde,
+                    hasta=hasta
+                )
+
             resultados[codigo] = df
-            ultima = df["fecha"].max().date() if len(df) else "sin datos"
-            print(f"  [OK] {nombre}: {len(df)} observaciones, hasta {ultima}")
-        except Exception as e:  # noqa: BLE001 - queremos continuar con las demás series
+
+            print("[OK] Descarga exitosa")
+            print("Observaciones:", len(df))
+            print("Primera fecha:", df["fecha"].min().date())
+            print("Última fecha:", df["fecha"].max().date())
+
+        except Exception as error:
+
             fallidas.append(nombre)
-            print(f"  [ERROR] {nombre} ({codigo}): {enmascarar(str(e))}")
+
+            print(
+                "[ERROR]",
+                enmascarar(str(error))
+            )
+
+    # ==========================================
+    # 8. RESUMEN FINAL
+    # ==========================================
+
+    print("\n====================================")
+    print("RESUMEN DE EXTRACCIÓN")
+    print("====================================")
+
+    print("Series configuradas:", len(catalogo))
+    print("Series descargadas:", len(resultados))
+    print("Series fallidas:", len(fallidas))
 
     if fallidas:
-        print(f"\n  ATENCION: {len(fallidas)} de {len(catalogo)} series fallaron: "
-              f"{', '.join(fallidas)}")
+        print("\nVariables pendientes:")
+
+        for nombre in fallidas:
+            print("-", nombre)
+
     return resultados
 
 
+# ==========================================
+# 9. EJECUCIÓN DEL PROGRAMA
+# ==========================================
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Extracción de series económicas")
-    parser.add_argument("--demo", action="store_true",
-                        help="Generar datos sintéticos de prueba (sin credenciales)")
-    parser.add_argument("--desde", default="2010-01-01", metavar="AAAA-MM-DD",
-                        help="Primera fecha a solicitar (por defecto 2010-01-01)")
-    parser.add_argument("--hasta", default=None, metavar="AAAA-MM-DD",
-                        help="Fecha de corte. Fijarla hace la extracción reproducible.")
+
+    parser = argparse.ArgumentParser(
+        description="Extracción de datos económicos"
+    )
+
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="Usar datos sintéticos de prueba"
+    )
+
+    parser.add_argument(
+        "--desde",
+        default="2010-01-01",
+        help="Fecha inicial AAAA-MM-DD"
+    )
+
+    parser.add_argument(
+        "--hasta",
+        default=None,
+        help="Fecha final AAAA-MM-DD"
+    )
+
     args = parser.parse_args()
 
-    modo = "DEMO (datos sintéticos)" if args.demo else "APIs oficiales"
-    corte = args.hasta or f"{date.today().isoformat()} (hoy)"
-    print(f"Extrayendo series | modo: {modo} | desde {args.desde} hasta {corte}")
-    series = extraer_todo(demo=args.demo, desde=args.desde, hasta=args.hasta)
-    if not series:
-        sys.exit("No se extrajo ninguna serie. Revisen credenciales y códigos.")
-    print(f"Total: {len(series)} series extraídas.")
+    if args.demo:
+        print("ATENCIÓN: MODO DEMO - DATOS FICTICIOS")
+    else:
+        print("MODO: APIs OFICIALES")
+
+    resultados = extraer_todo(
+        demo=args.demo,
+        desde=args.desde,
+        hasta=args.hasta
+    )
+
+    if not resultados:
+        sys.exit(
+            "No se logró descargar ninguna serie."
+        )
+
+    print(
+        f"\nProceso terminado: "
+        f"{len(resultados)} series disponibles."
+    )
