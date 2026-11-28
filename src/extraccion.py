@@ -126,8 +126,8 @@ def extraer_serie_bcch(
         DataFrame con columnas fecha y valor.
     """
 
-    user = os.getenv("BCCH_USER")
-    pwd = os.getenv("BCCH_TOKEN")
+    user = os.getenv("BCCH_USER") or config.BCCH_USUARIO
+    pwd = os.getenv("BCCH_TOKEN") or config.BCCH_PASSWORD
 
     if not user or not pwd:
         raise RuntimeError(
@@ -296,9 +296,7 @@ def generar_serie_demo(
     """
     Genera observaciones sintéticas para pruebas.
 
-    IMPORTANTE:
-    No utilizar estos datos para el análisis
-    económico ni para la entrega del Hito 2.
+
     """
 
     fin = hasta or date.today().isoformat()

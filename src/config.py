@@ -37,7 +37,7 @@ FRED_API_KEY = os.getenv("FRED_API_KEY", "")
 SERIES_BCCH = [
     # (codigo, nombre, frecuencia, unidad, id_tema)
     # --- MERCADO LABORAL (Variable Objetivo y Componentes ENE-INE) ---
-    ("F049.DES.TAS.INE9.10.M", "Tasa de desocupación total", "M", "%", 3),
+    ("F049.DES.TAS.INE9.10.M", "Tasa de desocupación nacional", "M", "%", 3),
     ("F049.DES.TAS.INE.D02.M", "Tasa de desocupación hombres", "M", "%", 3),
     ("F049.DES.TAS.INE.D03.M", "Tasa de desocupación mujeres", "M", "%", 3),
     ("F049.OCU.PMT.INE9.10.M", "Ocupados totales", "M", "Miles de personas", 3),
